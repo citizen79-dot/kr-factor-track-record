@@ -1,0 +1,120 @@
+# ---------------------------------------------------------------------------
+# Strategy configuration.
+#
+# THIS FILE IS PART OF THE TRACK RECORD. Its hash is stamped into every
+# snapshot. Any change needs a dated CHANGELOG.md entry and applies only to
+# snapshots generated after it. Past snapshots are never regenerated.
+#
+# DESIGN RULE: every parameter below is either taken from published research or
+# is a plain convention. None of them were chosen because they backtested well,
+# and none of them should be. A threshold with no citation is a threshold a
+# reader has to take on trust, and this record exists precisely so that nothing
+# has to be taken on trust.
+# ---------------------------------------------------------------------------
+
+strategy:
+  name: kr-factor-composite
+  version: "0.2.0"
+  # Long-only cross-sectional composite of momentum, value and profitability
+  # on Korean listed equities. Equal-weighted factors, equal-weighted holdings.
+
+schedule:
+  cadence: monthly            # rebalance on the last trading day of each month
+  decision_time_kst: "16:30"  # after the 15:30 close
+
+universe:
+  markets: [KOSPI, KOSDAQ]
+  # Liquidity and price screens only. No sector or size tilts beyond what the
+  # liquidity filter implies.
+  min_price_krw: 1000
+  min_adtv_krw: 1_000_000_000   # 60-day average daily traded value
+  adtv_window_days: 60
+  min_history_sessions: 300     # needed for the 12-month formation window
+  exclude_flags: [관리종목, 투자주의환기종목, 거래정지]
+  exclude_etf_etn_reit: true
+  exclude_spac: true
+  exclude_preferred: true
+
+factors:
+  # Each factor is cross-sectionally ranked to a percentile, then the
+  # percentiles are averaged with EQUAL weight. Equal weighting is the choice
+  # that cannot be tuned: any other weighting is a set of free parameters a
+  # reader would be right to distrust.
+  weighting: equal
+
+  momentum:
+    enabled: true
+    # 12-1: cumulative return over the past 12 months, skipping the most recent
+    # month. Jegadeesh & Titman (1993); the one-month skip avoids short-term
+    # reversal.
+    formation_months: 12
+    skip_months: 1
+
+  value:
+    enabled: true
+    # Book-to-price and earnings-to-price from filed equity and net income over
+    # market cap, each ranked then averaged. Fama & French (1992) use
+    # book-to-market; E/P is the standard companion. Built this way rather than
+    # as 1/PBR and 1/PER so that loss-makers rank at the bottom instead of
+    # blowing up a ratio.
+    measures: [book_to_price, earnings_to_price]
+
+  profitability:
+    enabled: true
+    # Gross profits over total assets: (revenue - cost of sales) / total assets.
+    # Novy-Marx (2013), the measure the paper actually argues for. Filed
+    # statements carry cost of sales, so no substitute is needed.
+    measure: gross_profits_to_assets
+
+portfolio:
+  n_positions: 20          # conventional decile-ish breadth for a ~600 name universe
+  weighting: equal
+  max_weight: 0.05         # = 1/20; no single name may drift above its target
+  entry_rule: next_session_open
+  exit_rule: next_session_open
+  long_only: true
+  leverage: 1.0
+  cash_when_fewer_picks: true
+  starting_capital: 100_000_000   # KRW, notional
+
+costs:
+  # VERIFY AGAINST CURRENT KRX RULES BEFORE INCEPTION. Whatever is true on day
+  # one is frozen here; any later change is a dated CHANGELOG entry.
+  commission_bps_per_side: 1.5
+  sell_tax_bps_kospi: 15.0
+  sell_tax_bps_kosdaq: 15.0
+  slippage_bps_per_side: 10.0     # an assumption, not a measurement
+
+benchmark:
+  primary: KOSPI
+  secondary: [KOSDAQ]
+
+llm:
+  role: commentary_only    # writes about picks already made; never selects
+  model: claude-haiku-4-5
+  temperature: 0.0
+  max_tokens: 1000
+  required: false
+
+data:
+  # pykrx was dropped: KRX moved listings and fundamentals behind a login whose
+  # password it forces you to rotate, which cannot survive two unattended years.
+  universe_provider: finance-datareader
+  price_provider: finance-datareader
+  fundamental_provider: dart        # needs the DART_API_KEY secret
+  benchmark_symbol: KS11
+  vendor_to_repo: true
+  vendor_fundamentals: true
+  # Fundamentals are refreshed only on decision dates, and only for names that
+  # already cleared the liquidity screen. Filings change quarterly; requesting
+  # every company every day would burn the daily API quota for nothing.
+  fundamentals_refresh: on_decision_date
+  # Annual reports only. Gross profitability and earnings yield have a flow in
+  # the numerator, so every company in the cross-section must contribute the
+  # same span. Mixing a company's Q1 filing with another's annual would rank
+  # them on reporting cadence rather than profitability - silently, with no
+  # error and plausible-looking numbers. Annual is also what the source papers
+  # use; the filing receipt date supplies the publication lag exactly, so no
+  # approximate lag is needed.
+  statement_period: annual_only
+  statement_lookback_years: 3

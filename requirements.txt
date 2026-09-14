@@ -1,0 +1,14 @@
+# Pinned deliberately. This pipeline must run unattended for roughly two years,
+# and an unpinned dependency is a scheduled outage nobody will be watching for.
+# Review these deliberately, not automatically.
+pandas==2.3.3
+numpy==2.5.3
+scipy==1.17.1
+PyYAML==6.0.3
+requests==2.34.2
+
+# Universe and prices. Replaced pykrx, which now requires a KRX login whose
+# password KRX forces you to rotate - unusable for an unattended pipeline.
+finance-datareader==0.9.96
+
+pytest==8.4.2

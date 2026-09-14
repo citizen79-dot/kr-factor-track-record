@@ -1,0 +1,50 @@
+name: integrity
+
+# Verify that no historical snapshot has been altered, on every push and weekly.
+#
+# This is the check that makes the record worth reading. It runs in public, on
+# infrastructure the author does not control, and its result is visible in the
+# repository's commit history - so "the record was quietly edited" is a claim
+# anyone can check rather than one they have to take on trust.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "11 22 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history: the commit-date check needs it
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify snapshot chain and commit dates
+        run: python scripts/verify_integrity.py
+
+      - name: Unit tests
+        run: python -m pytest tests -q
+
+      - name: Reproduce the published numbers from committed data alone
+        # If the report cannot be rebuilt offline from what is in the repo, the
+        # record is not reproducible and the claim of auditability is false.
+        run: |
+          python scripts/run_evaluate.py --no-fetch
+          git diff --stat -- docs reports || true

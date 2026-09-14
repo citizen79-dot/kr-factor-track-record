@@ -1,0 +1,116 @@
+name: signal
+
+# Generate one snapshot of picks and commit it BEFORE the market it refers to
+# opens. This job is the track record; everything else is derived from it.
+#
+# OPERATIONAL NOTES - read before changing anything here.
+#
+# 1. Scheduled workflows are disabled automatically after a period of repository
+#    inactivity (currently documented as 60 days), and commits made with the
+#    default GITHUB_TOKEN have generally NOT counted as the activity that resets
+#    that timer. This pipeline is expected to run unattended for roughly two
+#    years, so it pushes with a personal access token (secrets.TR_PAT) to be
+#    attributed to a real account. Verify the current behaviour yourself before
+#    relying on it, and check the Actions tab whenever you get the chance.
+#
+# 2. Actions cron is best-effort. Runs are frequently delayed by minutes and are
+#    occasionally dropped entirely, especially on the hour. Hence the odd minute
+#    below, and hence `catch_up`: each run asks which expected dates are missing
+#    rather than assuming it fired on time.
+#
+# 3. The job must be idempotent. If it runs twice for the same date the second
+#    run is a no-op, because write_snapshot refuses to overwrite.
+
+on:
+  schedule:
+    # 07:37 UTC = 16:37 KST, after the 15:30 KST close.
+    # Runs every weekday; the script itself decides whether the date is the
+    # month's last trading session and writes a snapshot only then. Cron cannot
+    # express "last trading day of the month", and hard-coding a day number
+    # would silently skip a month whenever that date fell on a holiday.
+    # Deliberately not on the hour: :00 is the busiest slot and the most delayed.
+    - cron: "37 7 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      as_of:
+        description: "Decision date (YYYY-MM-DD). Blank = today in KST."
+        required: false
+
+concurrency:
+  group: signal
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A PAT so the push counts as real account activity (see note 1).
+          # Falls back to the default token so the workflow still works for
+          # anyone who forks the repo without configuring a secret.
+          token: ${{ secrets.TR_PAT || github.token }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Resolve decision date
+        id: date
+        run: |
+          if [ -n "${{ github.event.inputs.as_of }}" ]; then
+            echo "as_of=${{ github.event.inputs.as_of }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "as_of=$(TZ=Asia/Seoul date +%F)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Collect universe, prices and fundamentals
+        run: python scripts/fetch_data.py --as-of "${{ steps.date.outputs.as_of }}"
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+
+      - name: Generate snapshot
+        id: signal
+        run: python scripts/run_signal.py --as-of "${{ steps.date.outputs.as_of }}"
+        continue-on-error: true
+
+      - name: Verify chain before committing
+        run: python scripts/verify_integrity.py --skip-commit-check
+
+      - name: Commit
+        run: |
+          git config user.name  "track-record-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add picks prices
+          if git diff --staged --quiet; then
+            echo "nothing to commit"
+            exit 0
+          fi
+          git commit -m "signal: ${{ steps.date.outputs.as_of }}"
+          # Retry: a concurrent evaluate run may have pushed in between.
+          for i in 1 2 3; do
+            git pull --rebase --autostash && git push && exit 0
+            sleep 10
+          done
+          exit 1
+
+      # A failed signal run is a hole in the record, so it must be loud. Workflow
+      # failure sends an email on the default notification settings - which is
+      # the one channel still reachable during military service.
+      - name: Fail loudly if the snapshot was not OK
+        if: steps.signal.outcome != 'success'
+        run: |
+          echo "::error::Signal generation did not succeed for ${{ steps.date.outputs.as_of }}."
+          echo "A NO_TRADE snapshot should have been written and committed. Check it."
+          exit 1

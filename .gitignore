@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Test fixtures and dry-run output. Synthetic bars must never reach prices/,
+# and dry-run snapshots must never reach picks/.
+.fixture_prices/
+.e2e_out/
