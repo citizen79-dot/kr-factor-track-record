@@ -2,7 +2,7 @@
 # and an unpinned dependency is a scheduled outage nobody will be watching for.
 # Review these deliberately, not automatically.
 pandas==2.3.3
-numpy==2.5.3
+numpy==2.4.4
 scipy==1.17.1
 PyYAML==6.0.3
 requests==2.34.2
